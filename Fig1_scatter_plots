@@ -1,9 +1,9 @@
-%% C_P_volcano_ENSO_TIO_ENSO.m
-% Chain of events after tropical eruptions, CESM LME full forcing and PMIP4
-%   a  Nino3.4 in the first winter, DJF(0/1)  vs  TIO in the following spring, MAM(1)
-%   b  TIO in that spring, MAM(1)             vs  Nino3.4 in the second winter, DJF(1/2)
-% The figure shows relative or absolute SST (see 'show'); both are always printed.
-% Also writes the figure caption.
+%% C_P_volcano_combined_columns.m
+% a-h  time series: rows Nino3.4 and TIO, columns = the four eruptions, LME-FF and PMIP4.
+%      Time is aligned by calendar month (tick marks = January, year 0 = eruption year).
+% i-k  Nino3.4 in the second winter vs TIO JFMAM(1), TNA MAM(1) and ATL3 JJA(1);
+%      all points (or only Nino3.4 < ymax_fit)
+% One script for all SST definitions: set ref_lat (near-global, tropical, or absolute SST).
 clear; clc; close all
 
 %% ===================== 1. SETTINGS =====================
@@ -14,19 +14,33 @@ f_hadi   = 'G:\HadISST_sst.nc';
 f_cache  = fullfile(datadir,'LME_volcano_windows.mat');
 nrun     = 15;
 
-nb       = 2000;                 % shuffles / bootstrap samples
-show     = 1;                    % 1 = relative SST, 2 = absolute SST anomalies
+page_height = 18;                % cm; e.g. 22 makes the panels taller
+ymax_fit = Inf;                  % panels i-k: Inf = fit all points; e.g. 1.5 = only points below 1.5 degC
+ref_lat  = [-60 60];             % ocean mean removed: [-60 60] = near-global, [-20 20] = tropics,
+                                 % [] = nothing removed (absolute SST anomalies)
+yl_TIO   = [-2 2];               % y axis of the right column
+nb       = 2000;                 % shuffles
+nsm      = 5;                    % running mean for the time series, months (odd)
 base_type = 'local';             % 'local' = pre-eruption years; 'full' = 850-1849
 
 reg_N34 = [ -5  5 190 240];                                % (west east], degrees E
 reg_TIO = [-20 20  40 115];
-% index = {region, months counted from January of year 0}
-def = {reg_N34,11:13; reg_TIO,12+(2:4); reg_N34,12+(11:13)};
+reg_TNA = [5.5 23.5 302.5 345];                            % Enfield et al. (1999)
+reg_ATL = [ -3  3 340 360];                                % ATL3
+% seasons, months counted from January of year 0 (12 = January of year 1); used for the
+% bands in the time series AND for the scatter plots
+s_win2 = 12+(10:12);  n_win2 = 'NDJ(1/2)';                 % Nino3.4, second winter (Nov 1, Dec 1, Jan 2)
+s_TIO  = 12+(0:4);    n_TIO  = 'JFMAM(1)';                 % TIO, January-May of year 1
+s_TNA  = 12+(2:4);    n_TNA  = 'MAM(1)';                   % TNA, spring of year 1
+s_ATL  = 12+(5:7);    n_ATL  = 'JJA(1)';                   % ATL3, summer of year 1
+def = {reg_TIO,s_TIO; reg_TNA,s_TNA; reg_ATL,s_ATL; reg_N34,s_win2};   % x axes of i, j, k; last row = shared y axis
+nmx = {'TIO','TNA','ATL3'};  nsx = {n_TIO,n_TNA,n_ATL};  nx = 3;
 
-model = {'MIROC-ES2L','MRI-ESM2-0','INM-CM4-8','MPI-ESM1-2-LR'};
-skip  = {'MPI-ESM1-2-LR'};       % models not drawn; {} = draw all four (all are always printed)
-yr_L = [1258 1284 1809 1815];    % LME (Gao 2008)
-yr_P = [1257 1286 1809 1815];    % PMIP4 (eVolv2k)
+model   = {'MIROC-ES2L','MRI-ESM2-0','INM-CM4-8','MPI-ESM1-2-LR'};
+skip_ts = {};                    % models left out of the time series
+skip    = {'MPI-ESM1-2-LR'};     % models left out of the scatter plots; {} = use all four
+yr_L = [1258 1284 1809 1815];  mo_L = [4 4 4 4];           % LME (Gao 2008): year, onset month
+yr_P = [1257 1286 1809 1815];  mo_P = [7 1 1 4];           % PMIP4 (eVolv2k)
 pre_L = {1243:1257,[1269:1274 1279:1283],1794:1808,1794:1808};
 pre_P = {1242:1256,[1270:1275 1280:1285],1794:1808,1794:1808};
 
@@ -64,118 +78,203 @@ la = double(ncread(f_hadi,'latitude'));  lo = double(ncread(f_hadi,'longitude'))
 [la,o]  = sort(la(:));  h2 = h2(o,:);
 ocean = ~isnan(interp2(lo2,la,h2,LO,max(min(LA,89.5),-89.5)));
 
-%% ===================== 3. INDICES AND STATISTICS =====================
-% third dimension: 1 Nino3.4 DJF(0/1), 2 TIO MAM(1), 3 Nino3.4 DJF(1/2)
-use = ~ismember(model,skip);  kind = {'Relative','Absolute'};
-JL = cell(1,2);  JP = JL;  R = nan(2,2,3);  P = R;         % SST type x link x data
-lk = {'Nino3.4 DJF(0/1) -> TIO MAM(1)','TIO MAM(1) -> Nino3.4 DJF(1/2)'};
-rng(1);
-fprintf('\nPearson r, p from shuffling members/models within each eruption\n');
-fprintf('%-10s%-33s%18s%20s%20s%20s\n','SST','link','LME-FF','PMIP4 drawn','PMIP4 all 4','LME no Samalas: r');
-for h = 1:2
-    JL{h} = indices(B,years,yr_L,pre_L,base_type,LO,LA,ocean,def,h==1);
-    JP{h} = indices(A,years,yr_P,pre_P,base_type,LO,LA,ocean,def,h==1);
-    D = {JL{h},JP{h}(use,:,:),JP{h}};
-    for k = 1:2
-        for i = 1:3
-            x = D{i}(:,:,k);  y = D{i}(:,:,k+1);  y = y(:);  r0 = nan(nb,1);
-            c = corrcoef(x(:),y);  R(h,k,i) = c(1,2);
-            for b = 1:nb, z = shuffle(x);  c = corrcoef(z(:),y);  r0(b) = c(1,2); end
-            P(h,k,i) = pval(r0-mean(r0),R(h,k,i)-mean(r0));
-        end
-        x = JL{h}(:,2:4,k);  y = JL{h}(:,2:4,k+1);  c = corrcoef(x(:),y(:));
-        fprintf('%-10s%-33s%9.2f (%.4f)%11.2f (%.4f)%11.2f (%.4f)%17.2f\n',kind{h},lk{k}, ...
-                R(h,k,1),P(h,k,1),R(h,k,2),P(h,k,2),R(h,k,3),P(h,k,3),c(1,2));
-    end
-    x = JL{h}(:,:,1);  y = JL{h}(:,:,3);  c = corrcoef(x(:),y(:));  r = c(1,2);
-    z = JL{h}(:,:,2);  a = R(h,2,1);  b = R(h,1,1);
-    fprintf('%-10sLME-FF: Nino3.4 DJF(0/1) vs DJF(1/2) r = %.2f;  TIO vs Nino3.4 DJF(1/2) with DJF(0/1) held constant r = %.2f\n', ...
-            kind{h},r,(a-b*r)/sqrt((1-b^2)*(1-r^2)));
-end
+%% ===================== 3. TIME SERIES AND INDICES =====================
+u1  = ~ismember(model,skip_ts);  use = ~ismember(model,skip);
+mon = -36:47;                                              % months from January of year 0
+reg = {reg_N34,reg_TIO};
+TL  = series(B,years,yr_L,pre_L,base_type,LO,LA,ocean,reg,ref_lat,mon,nsm);      % month x eruption x index x member
+TP  = series(A(:,:,:,:,u1),years,yr_P,pre_P,base_type,LO,LA,ocean,reg,ref_lat,mon,nsm);
+JL  = indices(B,years,yr_L,pre_L,base_type,LO,LA,ocean,def,ref_lat);              % member x eruption x index
+JP  = indices(A,years,yr_P,pre_P,base_type,LO,LA,ocean,def,ref_lat);
 clear A B
-nL = size(JL{1},1);  nP = sum(use);
+nL  = size(JL,1);  rng(1);
+
+% pooled statistics; g = group (eruption and dataset) within which points are shuffled
+R = nan(nx,3,2);  P = R;  N = R;                            % panel x (fit subset, all points, LME only) x (plotted, all models)
+for i = 1:2
+    Q = JP;  if i==1, Q = JP(use,:,:); end
+    Z = cat(1,JL,Q);  n = size(Z,1);
+    g = repmat(1:4,n,1);  g(nL+1:end,:) = g(nL+1:end,:)+4;  L = repmat((1:n)'<=nL,1,4);
+    for k = 1:nx
+        x = Z(:,:,k);  y = Z(:,:,nx+1);
+        S = {y < ymax_fit,true(n,4),L};
+        for s = 1:3
+            j = S{s}(:);  [R(k,s,i),P(k,s,i)] = shufr(x(j),y(j),g(j),nb);  N(k,s,i) = sum(j);
+        end
+    end
+end
+lb0 = cell(1,nx);
+for k = 1:nx, lb0{k} = sprintf('%s: %s %s -> Nino3.4 %s',char('i'+k-1),nmx{k},nsx{k},n_win2); end
+sn  = {'fitted points','all points','LME-FF only, all points'};  mn = {'plotted models','all 4 models'};
+fprintf('\nOcean mean removed: [%s] deg latitude (empty = absolute SST). LME-FF and PMIP4 pooled, p from shuffling within eruption and dataset\n',num2str(ref_lat));
+for k = 1:nx
+    for i = 1:2
+        for s = 1:3
+            fprintf('  %-39s%-16s%-26sn = %2d: r = %5.2f, p = %.4f\n',lb0{k},mn{i},sn{s},N(k,s,i),R(k,s,i),P(k,s,i));
+        end
+    end
+end
+if isfinite(ymax_fit), fprintf('NOTE panels i-k: leaving out points by their y value removes most strong El Nino cases and biases the fit.\n'); end
 
 %% ===================== 4. FIGURE =====================
-fs = 10;  fn = 'Helvetica';  dg = char(176);  ntl = char(241);
-figure('Units','centimeters','Position',[0 0 18 18],'PaperUnits','centimeters', ...
-       'PaperPosition',[0 0 18 18],'Color',[1 1 1]);
-mk  = {'o','s','d','p'};  ms = [55 58 50 100];  mL = [20 22 19 40];
-col = [.30 .55 .80; .90 .55 .20; .45 .68 .42; .62 .45 .72];  col = col(use,:);
-mdl = model(use);  gL = [.62 .62 .62];
-nn  = ['Ni' ntl 'o3.4, '];  un = [' (' dg 'C)'];
-pt  = {'First winter to spring','Spring to second winter'};
-lb  = {[nn 'DJF(0/1)' un],['TIO SSTA, MAM(1)' un],[nn 'DJF(1/2)' un]};
-for h = show
-    rl = '';  if h==1, rl = 'Relative '; end
-    for k = 1:2
-        xL = JL{h}(:,:,k);  yL = JL{h}(:,:,k+1);  xP = JP{h}(use,:,k);  yP = JP{h}(use,:,k+1);
-        axes('Position',[0.09+(k-1)*0.375 0.60 0.285 0.32]);  hold on
-        a = [xL(:); xP(:)];  d = .07*(max(a)-min(a));  xr = [min(a)-d max(a)+d];
-        a = [yL(:); yP(:)];  d = max(a)-min(a);        yr2 = [min(a)-.32*d max(a)+.08*d];
-        plot(xr,[0 0],':','Color',[.5 .5 .5]);  plot([0 0],yr2,':','Color',[.5 .5 .5]);
-        fitline(xL(:),yL(:),[.90 .90 .90],[.50 .50 .50]);
-        for ie = 1:4, scatter(xL(:,ie),yL(:,ie),mL(ie),gL,mk{ie},'filled'); end
-        fitline(xP(:),yP(:),[],[0 0 0]);
-        for ie = 1:4
-            for im = 1:nP
-                scatter(xP(im,ie),yP(im,ie),ms(ie),col(im,:),mk{ie},'filled','MarkerEdgeColor',[0 0 0]);
-            end
-        end
-        xlim(xr);  ylim(yr2);  set(gca,'FontSize',fs,'FontName',fn,'TickDir','out');
-        xlabel([rl lb{k}],'FontSize',fs-1);  ylabel([rl lb{k+1}],'FontSize',fs-1);
-        text(.03,.13,['LME-FF: ' sprintf('r = %.2f, %s',R(h,k,1),ptxt(P(h,k,1)))],'Units','normalized','FontSize',fs-1,'FontName',fn,'Color',[.45 .45 .45]);
-        text(.03,.05,['PMIP4: ' sprintf('r = %.2f, %s',R(h,k,2),ptxt(P(h,k,2)))],'Units','normalized','FontSize',fs-1,'FontName',fn);
-        text(0,1.05,['\bf' char('a'+k-1) '\rm  ' pt{k}],'Units','normalized','FontSize',fs,'FontName',fn);
+fs = 9;  fn = 'Helvetica';  dg = char(176);  ntl = char(241);
+c4 = [.30 .55 .80; .90 .55 .20; .45 .68 .42; .62 .45 .72];  red = [.80 .10 .10];  gL = [.62 .62 .62];
+rl = 'Relative ';  tag = 'relative_tropics';
+if isempty(ref_lat), rl = '';  tag = 'absolute';
+elseif ~isequal(ref_lat,[-20 20]), tag = sprintf('relative_%dS%dN',abs(ref_lat)); end
+figure('Units','centimeters','Position',[0 0 18 page_height],'PaperUnits','centimeters', ...
+       'PaperPosition',[0 0 18 page_height],'Color',[1 1 1]);
+% ---- a-h: time series; rows: Nino3.4, TIO; columns: eruptions ----
+xstart = 0.085;  ystart = 0.050;  width = 0.208;  height = 0.205;  epsw = 0.021;  epsh = 0.030;
+yn = {[rl 'Ni' ntl 'o3.4 (' dg 'C)'],[rl 'TIO (' dg 'C)']};
+tt = {'1258 / 1257','1284 / 1286','1809','1815'};
+t  = mon/12;  col = c4(u1,:);  bro = [.70 .48 0];  blu = [.80 .89 .97];
+a  = [reshape(TL(:,:,1,:),[],1); reshape(TP(:,:,1,:),[],1)];
+YL = {[floor(min(a)*2)/2-.1 ceil(max(a)*2)/2+.5],yl_TIO};  YT = {-10:2:10,-10:1:10};
+for v = 1:2
+    yl = YL{v};
+    for ie = 1:4
+        axes('Position',[xstart+(ie-1)*(width+epsw) 1-(ystart+v*height+(v-1)*epsh) width height]);
+        hold on
+        patch((s_win2([1 end end 1])+[-.5 .5 .5 -.5])/12,yl([1 1 2 2]),[.90 .90 .90],'EdgeColor','none');   % second winter
+        if v==2, patch((s_TIO([1 end end 1])+[-.5 .5 .5 -.5])/12,yl([1 1 2 2]),blu,'EdgeColor','none'); end          % spring band, TIO only
+        plot(t([1 end]),[0 0],':','Color',[.4 .4 .4]);
+        plot((mo_P(ie)-1)/12*[1 1],yl,'-','Color',[.90 .45 .45],'LineWidth',.8);           % eruption, PMIP4
+        plot((mo_L(ie)-1)/12*[1 1],yl,'--','Color',bro,'LineWidth',1.3);                   % eruption, LME
+        for ir = 1:nL, plot(t,TL(:,ie,v,ir),'-','Color',[.82 .82 .82],'LineWidth',.5); end
+        for im = 1:sum(u1), plot(t,TP(:,ie,v,im),'-','Color',col(im,:),'LineWidth',1.1); end
+        plot(t,mean(TL(:,ie,v,:),4),'-','Color',[0 0 0],'LineWidth',2);
+        xlim([-3 3]);  ylim(yl);
+        set(gca,'YTick',YT{v},'XTick',-2:2,'XTickLabel',{},'FontSize',fs,'FontName',fn,'TickDir','out','TickLength',[.02 0],'Layer','top');
+        if v==2, set(gca,'XTickLabel',{'-2','-1','0','1','2'}); end
+        if ie==1, ylabel(yn{v},'FontSize',fs); else, set(gca,'YTickLabel',{}); end
+        if v==1, title(tt{ie},'FontSize',fs+1,'FontWeight','normal','FontName',fn); end
+        text(.04,.93,char('a'+(v-1)*4+ie-1),'Units','normalized','FontWeight','bold','FontSize',fs+1,'FontName',fn);
         clean_axes;
     end
 end
-axes('Position',[0.78 0.57 0.215 0.36],'Visible','off');  hold on;  xlim([0 1]);  ylim([0 1]);
-yy = linspace(.98,.05,10);  t = {'1258 / 1257','1284 / 1286','1809','1815'};
-text(.02,yy(1),'LME / PMIP4 year','FontSize',9,'FontName',fn);
-for i = 1:4
-    scatter(.07,yy(i+1),.7*ms(i),[0 0 0],mk{i},'filled');  text(.17,yy(i+1),t{i},'FontSize',9,'FontName',fn);
+% ---- axis label and legend of the time series ----
+axes('Position',[0 0.372 1 0.088],'Visible','off');  hold on;  xlim([0 1]);  ylim([0 1]);
+text(xstart+2*width+1.5*epsw,.86,'Years relative to eruption','HorizontalAlignment','center','FontSize',fs+1,'FontName',fn);
+x1 = [.085 .230 .400 .530 .655 .810];  y1 = .46;
+plot(x1(1)+[0 .03],[y1 y1],'-','Color',[0 0 0],'LineWidth',2);          text(x1(1)+.037,y1,'LME-FF mean','FontSize',fs-1,'FontName',fn);
+plot(x1(2)+[0 .03],[y1 y1],'-','Color',[.80 .80 .80],'LineWidth',1);    text(x1(2)+.037,y1,'LME-FF members','FontSize',fs-1,'FontName',fn);
+patch(x1(3)+[0 .03 .03 0],y1+[-.11 -.11 .11 .11],[.90 .90 .90],'EdgeColor','none');  text(x1(3)+.037,y1,n_win2,'FontSize',fs-1,'FontName',fn);
+patch(x1(4)+[0 .03 .03 0],y1+[-.11 -.11 .11 .11],blu,'EdgeColor','none');            text(x1(4)+.037,y1,n_TIO,'FontSize',fs-1,'FontName',fn);
+plot(x1(5)+[0 .03],[y1 y1],'--','Color',bro,'LineWidth',1.3);           text(x1(5)+.037,y1,'Erupt, LME','FontSize',fs-1,'FontName',fn);
+plot(x1(6)+[0 .03],[y1 y1],'-','Color',[.90 .45 .45],'LineWidth',1);    text(x1(6)+.037,y1,'Erupt, PMIP4','FontSize',fs-1,'FontName',fn);
+x1 = [.085 .270 .455 .640];
+y1 = .12;  m1 = model(u1);
+for im = 1:numel(m1)
+    plot(x1(im)+[0 .03],[y1 y1],'-','Color',col(im,:),'LineWidth',1.5);  text(x1(im)+.037,y1,m1{im},'FontSize',fs-1,'FontName',fn);
 end
-scatter(.07,yy(6),24,gL,'o','filled');  text(.17,yy(6),sprintf('LME-FF (%d)',nL),'FontSize',9,'FontName',fn);
-for i = 1:nP
-    scatter(.07,yy(i+6),45,col(i,:),'o','filled','MarkerEdgeColor',[0 0 0]);
-    text(.17,yy(i+6),mdl{i},'FontSize',9,'FontName',fn);
+% ---- i-k: scatter plots, shared y axis ----
+xstart = 0.098;  width = 0.272;  epsw = 0.036;
+mk = {'o','s','d','p'};  ms = [40 42 36 76];  mL = [15 17 14 32];  col = c4(use,:);  mdl = model(use);  nP = sum(use);
+un = [' (' dg 'C)'];  nn = [rl 'Ni' ntl 'o3.4, '];
+lby = [nn n_win2 un];
+a = [JL(:,:,nx+1); JP(use,:,nx+1)];  a = a(:);  d = max(a)-min(a);  yr2 = [min(a)-.20*d max(a)+.08*d];
+for k = 1:nx
+    xL = JL(:,:,k);  yL = JL(:,:,nx+1);  xP = JP(use,:,k);  yP = JP(use,:,nx+1);
+    fL = yL < ymax_fit;  fP = yP < ymax_fit;
+    axes('Position',[xstart+(k-1)*(width+epsw) 0.105 width 0.232]);  hold on
+    a = [xL(:); xP(:)];  d = .06*(max(a)-min(a));  xr = [min(a)-d max(a)+d];
+    plot(xr,[0 0],':','Color',[.5 .5 .5]);  plot([0 0],yr2,':','Color',[.5 .5 .5]);
+    if ymax_fit < yr2(2), plot(xr,[ymax_fit ymax_fit],'-.','Color',[.5 .5 .5],'LineWidth',.8); end
+    fitline([xL(fL); xP(fP)],[yL(fL); yP(fP)],[.90 .90 .90],[0 0 0]);
+    for ie = 1:4
+        j = fL(:,ie);
+        if any(j),  scatter(xL(j,ie),yL(j,ie),mL(ie),gL,mk{ie},'filled'); end
+        if any(~j), scatter(xL(~j,ie),yL(~j,ie),mL(ie),gL,mk{ie}); end           % open: not fitted
+    end
+    for ie = 1:4
+        for im = 1:nP
+            if fP(im,ie), scatter(xP(im,ie),yP(im,ie),ms(ie),col(im,:),mk{ie},'filled','MarkerEdgeColor',[0 0 0]);
+            else,         scatter(xP(im,ie),yP(im,ie),ms(ie),col(im,:),mk{ie}); end
+        end
+    end
+    xlim(xr);  ylim(yr2);  set(gca,'FontSize',fs,'FontName',fn,'TickDir','out');
+    xlabel([rl nmx{k} ' SSTA, ' nsx{k} un],'FontSize',fs-1);
+    if k==1, ylabel(lby,'FontSize',fs-1); else, set(gca,'YTickLabel',[]); end
+    tx = sprintf('{\\itr} = %.2f, %s',R(k,1,1),itp(P(k,1,1)));
+    if isfinite(ymax_fit), tx = [tx sprintf(', {\\itn} = %d',N(k,1,1))]; end
+    text(.02,.06,tx,'Units','normalized','FontSize',fs-1,'FontName',fn);
+    text(.02,.94,['\bf' char('i'+k-1)],'Units','normalized','FontSize',fs,'FontName',fn);
+    clean_axes;
 end
-fout = fullfile(datadir,['FigX_volcano_ENSO_TIO_ENSO_' lower(kind{show})]);
+axes('Position',[0 0.005 1 0.045],'Visible','off');  hold on;  xlim([0 1]);  ylim([0 1]);
+tx = {'1258 / 1257','1284 / 1286','1809','1815'};  x1 = [.105 .22 .335 .405];
+for i = 1:4, scatter(x1(i),.5,.75*ms(i),[0 0 0],mk{i},'filled');  text(x1(i)+.014,.5,tx{i},'FontSize',fs-1,'FontName',fn); end
+if isfinite(ymax_fit)
+    x1 = [.49 .765];  scatter(.585,.5,22,gL,'o');  text(.599,.5,'LME-FF, not fitted','FontSize',fs-1,'FontName',fn);
+else
+    x1 = [.53 .68];
+end
+scatter(x1(1),.5,22,gL,'o','filled');  text(x1(1)+.014,.5,'LME-FF','FontSize',fs-1,'FontName',fn);
+scatter(x1(2),.5,36,[1 1 1],'o','filled','MarkerEdgeColor',[0 0 0]);  text(x1(2)+.016,.5,'PMIP4 (colors as above)','FontSize',fs-1,'FontName',fn);
+
+fout = fullfile(datadir,['FigX_volcano_columns_' tag]);
 exportgraphics(gcf,[fout '.png'],'Resolution',600);
 exportgraphics(gcf,[fout '.tif'],'Resolution',600);
-
 
 %% ===================== 5. CAPTION =====================
 bt = 'relative to the pre-eruption years';
 if strcmp(base_type,'full'), bt = 'relative to the 850-1849 monthly climatology'; end
-sst = ['Anomalies are absolute SST anomalies ' bt '; the tropical-mean cooling is not removed. '];
-if show==1
-    sst = ['Both indices use relative SST, obtained by subtracting the 20S-20N ocean mean of the same month; anomalies are ' bt '. '];
+sst = 'All panels use absolute SST anomalies; the tropical-mean cooling is not removed. ';
+if ~isempty(ref_lat)
+    sst = ['All panels use relative SST, obtained by subtracting the ' sprintf('%dS-%dN',abs(ref_lat)) ' ocean mean of the same month from each index. '];
 end
-cap = ['Figure X. Relationships between ENSO and tropical Indian Ocean (TIO) SST after tropical eruptions. ' ...
- '(a) Nino3.4 index in the first post-eruption winter, DJF(0/1), versus TIO SST anomalies in the following spring, MAM(1). ' ...
- '(b) TIO SST anomalies in MAM(1) versus the Nino3.4 index in the second winter, DJF(1/2). ' ...
+cap = ['Figure X. ENSO and tropical Indian Ocean (TIO) SST after tropical eruptions. (a-d) Nino3.4 and (e-h) TIO SST anomalies ' bt ...
+ sprintf(', smoothed with a %d-month running mean, in LME-FF (%d members) and PMIP4 (%s). ',nsm,nL,strjoin(m1,', ')) ...
+ 'Year 0 is the eruption year and tick marks denote January. Vertical lines mark the eruption month in LME-FF (dashed) and PMIP4 (solid), and gray bars mark ' ...
+ 'the second post-eruption winter, ' n_win2 '; blue bars in (e-h) mark ' n_TIO ' after the eruption. ' sprintf('The y axis in (e-h) is limited to %g to %g_C. ',yl_TIO) ...
+ sprintf('(i-k) Nino3.4 in the second winter, %s, versus (i) TIO SST in %s, (j) tropical North Atlantic (TNA) SST in %s and (k) equatorial Atlantic (ATL3) SST in %s. ',n_win2,n_TIO,n_TNA,n_ATL) ...
  sst ...
- 'TIO: 20S-20N, 40-115E; Nino3.4: 5S-5N, 170-120W. Year 0 is the eruption year. ' ...
- sprintf('Gray symbols: %d CESM Last Millennium Ensemble full-forcing members (LME-FF) for each of four eruptions (n = %d); ',nL,4*nL) ...
- sprintf('colored symbols: %d PMIP4 models with one member each (n = %d; %s). ',nP,4*nP,strjoin(mdl,', ')) ...
- 'Marker shapes denote the eruptions; eruptions in 1258 and 1284 in LME-FF (Gao et al., 2008) correspond to 1257 and 1286 ' ...
- 'in PMIP4 (eVolv2k). Dashed lines are linear regressions for LME-FF (gray) and PMIP4 (black); shading is the 95% ' ...
- 'confidence interval of the LME-FF regression. P values are obtained by randomly shuffling members (LME-FF) or models ' ...
- sprintf('(PMIP4) within each eruption (%d times), which removes the influence of eruption strength.',nb)];
-if any(~use)
-    cap = [cap ' ' strjoin(model(~use),', ') ' is not shown; with all available models, PMIP4 correlations are ' ...
-           sprintf('r = %.2f (a) and %.2f (b).',R(show,1,3),R(show,2,3))];
+ sprintf('Lines are linear regressions pooling LME-FF and PMIP4 (%s) with 95%% confidence intervals. ',strjoin(mdl,', '))];
+if isfinite(ymax_fit)
+    cap = [cap sprintf('Regressions use only cases with Nino3.4 below %.1f_C (n = %d of %d); open symbols are not fitted. ',ymax_fit,N(1,1,1),N(1,2,1)) ...
+           sprintf('With all cases, r = %.2f (i), %.2f (j) and %.2f (k). ',R(:,2,1))];
 end
-cap = strrep(cap,'Nino',['Ni' ntl 'o']);
+cap = [cap sprintf('P values are obtained by shuffling cases within each eruption and dataset (%d times). ',nb) ...
+ 'TIO: 20S-20N, 40-115E; TNA: 5.5-23.5N, 57.5-15W; ATL3: 3S-3N, 20W-0; Nino3.4: 5S-5N, 170-120W. Eruptions in 1258 and 1284 in LME-FF (Gao et al., 2008) correspond to 1257 and 1286 in PMIP4 (eVolv2k).'];
+if any(~use)
+    cap = [cap ' ' strjoin(model(~use),', ') sprintf(' is not included in (i-k); including it gives r = %.2f (i), %.2f (j) and %.2f (k).',R(:,1,2))];
+end
+cap = strrep(strrep(cap,'_C',[' ' dg 'C']),'Nino',['Ni' ntl 'o']);
+if ~isempty(ref_lat) && ~isequal(ref_lat,[-20 20])
+    rg0 = sprintf('%dS-%dN',abs(ref_lat));  cap = strrep(cap,rg0,strrep(strrep(rg0,'S',[dg 'S']),'N',[dg 'N']));
+end
 cap = strrep(strrep(cap,'20S-20N',['20' dg 'S-20' dg 'N']),'5S-5N',['5' dg 'S-5' dg 'N']);
 cap = strrep(strrep(cap,'40-115E',['40' dg '-115' dg 'E']),'170-120W',['170' dg '-120' dg 'W']);
+cap = strrep(strrep(cap,'5.5-23.5N, 57.5-15W',['5.5' dg '-23.5' dg 'N, 57.5' dg '-15' dg 'W']),'3S-3N, 20W-0',['3' dg 'S-3' dg 'N, 20' dg 'W-0' dg]);
 fprintf('\n%s\n',cap);
 fid = fopen([fout '_caption.txt'],'w','n','UTF-8');  fprintf(fid,'%s\n',cap);  fclose(fid);
-save([fout '.mat'],'JL','JP','kind','lk','R','P','yr_L','yr_P','model','use');
+save([fout '.mat'],'TL','TP','mon','JL','JP','R','P','N','ymax_fit','model','use','yr_L','yr_P');
 fprintf('\nSaved: %s (.png, .tif, _caption.txt)\n',fout);
 
 %% ===================== FUNCTIONS =====================
+function T = series(F,years,yr,pre,base,LO,LA,ocean,reg,rel,mon,nsm)
+% Smoothed index series, month x eruption x index x member. F: lat lon month year member
+    hw = (nsm-1)/2;  T = nan(numel(mon),numel(yr),numel(reg),size(F,5));
+    t = reshape(repmat(years,12,1)*12 + repmat((0:11)',1,numel(years)),1,[]);
+    for im = 1:size(F,5)
+        f = F(:,:,:,:,im);
+        for v = 1:numel(reg)
+            s = boxmean(f,LO,LA,ocean,reg{v});
+            if ~isempty(rel), s = s - boxmean(f,LO,LA,ocean,[rel 0 360]); end
+            for ie = 1:numel(yr)
+                a = s;
+                if strcmp(base,'local')
+                    for k = 0:11
+                        j = mod(t,12)==k;  a(j) = a(j) - mean(a(j & ismember(floor(t/12),pre{ie})));
+                    end
+                end
+                for k = 1:numel(mon), T(k,ie,v,im) = pick(a,t,yr(ie)*12+mon(k)+(-hw:hw)); end
+            end
+        end
+    end
+end
+
 function I = indices(F,years,yr,pre,base,LO,LA,ocean,def,rel)
 % Seasonal indices, member/model x eruption x index. F: lat lon month year member
     nv = size(def,1);  I = nan(size(F,5),numel(yr),nv);
@@ -183,7 +282,7 @@ function I = indices(F,years,yr,pre,base,LO,LA,ocean,def,rel)
     for im = 1:size(F,5)
         f = F(:,:,:,:,im);  s = nan(nv,numel(t));
         for v = 1:nv, s(v,:) = boxmean(f,LO,LA,ocean,def{v,1}); end
-        if rel, s = s - repmat(boxmean(f,LO,LA,ocean,[-20 20 0 360]),nv,1); end
+        if ~isempty(rel), s = s - repmat(boxmean(f,LO,LA,ocean,[rel 0 360]),nv,1); end
         for ie = 1:numel(yr)
             a = s;
             if strcmp(base,'local')
@@ -195,16 +294,6 @@ function I = indices(F,years,yr,pre,base,LO,LA,ocean,def,rel)
             for v = 1:nv, I(im,ie,v) = pick(a(v,:),t,yr(ie)*12+def{v,2}); end
         end
     end
-end
-
-function Z = shuffle(X)
-% Shuffle members within each eruption (column)
-    Z = X;
-    for i = 1:size(X,2), Z(:,i) = X(randperm(size(X,1)),i); end
-end
-
-function p = pval(r0,r)
-    p = (1+sum(abs(r0)>=abs(r)-1e-12))/(numel(r0)+1);      % two-sided
 end
 
 function s = boxmean(f,LO,LA,ocean,r)
@@ -220,13 +309,17 @@ function v = pick(s,t,want)
     v = mean(s(j));
 end
 
+function p = pval(r0,r)
+    p = (1+sum(abs(r0)>=abs(r)-1e-12))/(numel(r0)+1);      % two-sided
+end
+
 function s = ptxt(p)
     if p < .001, s = 'p < 0.001'; else, s = sprintf('p = %.3f',p); end
 end
 
-function clean_axes
-    ax = gca;  box off
-    axes('Position',get(ax,'Position'),'Box','on','XTick',[],'YTick',[],'Color','none');
+function s = itp(p)
+% p value for figure text, with an italic p
+    s = strrep(ptxt(p),'p ','{\itp} ');
 end
 
 function fitline(x,y,shade,c)
@@ -241,4 +334,18 @@ function fitline(x,y,shade,c)
     plot(x0,yf,'--','Color',c,'LineWidth',1.2);
 end
 
+function clean_axes
+    ax = gca;  box off
+    axes('Position',get(ax,'Position'),'Box','on','XTick',[],'YTick',[],'Color','none');
+end
 
+function [r,p] = shufr(x,y,g,nb)
+% Pearson r, and p from shuffling x within the groups g
+    x = x(:);  y = y(:);  g = g(:);  c = corrcoef(x,y);  r = c(1,2);  r0 = nan(nb,1);
+    for b = 1:nb
+        z = x;
+        for k = unique(g)', j = find(g==k);  z(j) = x(j(randperm(numel(j)))); end
+        c = corrcoef(z,y);  r0(b) = c(1,2);
+    end
+    p = pval(r0-mean(r0),r-mean(r0));
+end
